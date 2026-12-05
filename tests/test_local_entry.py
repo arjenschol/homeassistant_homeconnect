@@ -543,6 +543,29 @@ async def test_choosing_and_starting_a_programme_both_go_on_the_slot(
     assert link.written == []
 
 
+async def test_choosing_a_programme_starts_it_where_nothing_can_be_chosen(
+    hass: HomeAssistant, talking: tuple[MockConfigEntry, Stub]
+) -> None:
+    """A hood describes its selected slot as read only and answers a write
+    there with a 400, so a programme picked on it has to be started."""
+    made, link = talking
+    coordinator = made.runtime_data.coordinator
+    control = coordinator.local
+    assert control is not None
+    entries = control.entries(HAID)
+    # 0x0108 is the selected programme slot, 0x0109 the one programme there is.
+    entries[0x0108] = replace(entries[0x0108], access="read")
+
+    # Only a hood has been seen to work this way, and starting what was only
+    # picked is not something to risk on an oven nobody has looked at.
+    await coordinator.select_program(HAID, "Cooking.Hob.Program.PowerLevel")
+    assert link.programmed == [(0x0109, [], False)]
+
+    coordinator.data[HAID].type = "Hood"
+    await coordinator.select_program(HAID, "Cooking.Hob.Program.PowerLevel")
+    assert link.programmed[-1] == (0x0109, [], True)
+
+
 async def test_what_is_being_set_is_said_by_key_as_well_as_by_number(
     hass: HomeAssistant,
     talking: tuple[MockConfigEntry, Stub],

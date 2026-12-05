@@ -638,6 +638,18 @@ class LocalControl:
         known = self._known.get(haid)
         return known.entries if known else {}
 
+    def holds_programmes(self, haid: str) -> bool:
+        """Whether a programme can be chosen ahead of being started.
+
+        A hood describes its selected slot as read only and refuses a write
+        there: it changes programme by starting one, which is what the app
+        does too.
+        """
+        return not any(
+            entry.key == SELECTED_PROGRAM and not entry.writable
+            for entry in self.entries(haid).values()
+        )
+
     def described_changes(
         self, haid: str, changes: dict[int, dict[str, Any]], whole: bool
     ) -> None:

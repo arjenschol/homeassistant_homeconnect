@@ -92,6 +92,10 @@ SELECTED_PROGRAM = "BSH.Common.Root.SelectedProgram"
 # What stops a programme on an appliance talked to directly.
 ABORT = "BSH.Common.Command.AbortProgram"
 
+# The appliance type the app starts a programme on as it is picked, since its
+# selected slot is read only. Only ever seen on a hood.
+HOOD = "Hood"
+
 # What a change to one of these is a sign of: the appliance has moved into a
 # state where a different set of programmes and options applies.
 UNSETTLING = frozenset(
@@ -858,10 +862,20 @@ class HomeConnectCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         self.async_set_updated_data(self.data)
 
     async def select_program(self, haid: str, program: str) -> None:
-        """Set the programme the appliance will run next."""
+        """Set the programme the appliance will run next.
+
+        A hood whose selected slot is read only refuses that, and takes a
+        programme only by starting it, so there picking one starts it.
+        """
         appliance = self.data[haid]
         local = self._local_for(haid)
-        if local is not None:
+        if (
+            local is not None
+            and appliance.type == HOOD
+            and not local.holds_programmes(haid)
+        ):
+            await self._start_locally(local, appliance, program)
+        elif local is not None:
             await local.program(haid, program, {}, start=False)
         else:
             await self.api.set_program(haid, SELECTED, program, [])
@@ -881,18 +895,7 @@ class HomeConnectCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         if program is None:
             raise HomeConnectError("nothing is selected to start")
         if (local := self._local_for(haid)) is not None:
-            # Whatever was held back travels with the programme, which is what
-            # the slot takes: the programme and the set of options it is to run
-            # with, in one message. A copy is taken so an option arriving
-            # mid-write does not change what is being sent.
-            await local.program(
-                haid,
-                program,
-                dict(appliance.pending),
-                start=True,
-                extra=carried_options(appliance, program),
-            )
-            appliance.pending.clear()
+            await self._start_locally(local, appliance, program)
             return
         options = [
             {"key": key, "value": value} for key, value in appliance.pending.items()
@@ -900,6 +903,25 @@ class HomeConnectCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
         await self.api.set_program(haid, ACTIVE, program, options)
         appliance.pending.clear()
         self._look_again(haid)
+
+    async def _start_locally(
+        self, local: LocalControl, appliance: Appliance, program: str
+    ) -> None:
+        """Start a programme on an appliance talked to directly.
+
+        Whatever was held back travels with the programme, which is what the
+        slot takes: the programme and the set of options it is to run with, in
+        one message. A copy is taken so an option arriving mid-write does not
+        change what is being sent.
+        """
+        await local.program(
+            appliance.id,
+            program,
+            dict(appliance.pending),
+            start=True,
+            extra=carried_options(appliance, program),
+        )
+        appliance.pending.clear()
 
     async def stop_program(self, haid: str) -> None:
         """Stop whatever the appliance is doing.
