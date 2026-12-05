@@ -54,7 +54,7 @@ from homeassistant.loader import async_get_integration
 from . import cards, hob
 from .api import HomeConnectAccount, HomeConnectApi
 from .auth import Tokens
-from .capability import GATHERED, platform_for
+from .capability import DELAYED, GATHERED, platform_for
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_EXPIRES_AT,
@@ -397,7 +397,10 @@ def _forget_what_moved(
             # them would have become on its own says nothing about it.
             if key in GATHERED:
                 continue
-            belongs.setdefault(f"{haid}-{key}", set()).add(platform_for(found))
+            # The time platform claims the delayed start, whatever it would
+            # otherwise have been.
+            platform = Platform.TIME if key in DELAYED else platform_for(found)
+            belongs.setdefault(f"{haid}-{key}", set()).add(platform)
 
     registry = er.async_get(hass)
     for registered in er.async_entries_for_config_entry(registry, entry.entry_id):

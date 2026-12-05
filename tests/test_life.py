@@ -424,6 +424,25 @@ async def test_a_lamp_keeps_its_light(
     assert again.id == lamp.id
 
 
+async def test_the_delayed_start_keeps_its_clock(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """The delayed start is a count of seconds the time platform claims for a
+    clock. Taking the difference from a number as a move would throw the clock
+    away on every restart."""
+    made = await set_up(hass, aioclient_mock, "washer")
+    registry = er.async_get(hass)
+    clock = registry.async_get("time.washer_start_in_relative")
+    assert clock is not None
+
+    _forget_what_moved(hass, made, made.runtime_data.coordinator)
+    await hass.async_block_till_done()
+
+    again = registry.async_get("time.washer_start_in_relative")
+    assert again is not None
+    assert again.id == clock.id
+
+
 async def test_an_entity_of_a_key_nobody_describes_is_left_alone(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
