@@ -489,10 +489,16 @@ without them and stays ready. A hood describes its selected slot as read
 only and refuses a programme put there, so on a hood described that way
 choosing a programme starts it, the way the app does. A programme other than
 the one the hood is on starts with its options at the values the description
-gives it, since what the hood reports still belongs to the last programme. The Wi-Fi signal strength reading is
-left switched off this way too: reached directly an appliance reports only
-zero for it rather than a real figure, so switch it on from the appliance's
-page if its own reading is wanted.
+gives it, since what the hood reports still belongs to the last programme.
+A hood also acknowledges an option written on its own and keeps running as it
+was, so changing one while a programme runs starts that programme again with
+the new value, as the app does. Setting the venting level to a stage turns the
+intensive level off and the other way round, where the programme lets the
+other one be set to off; turning one off leaves the other as it is.
+
+The Wi-Fi signal strength reading is left switched off for an appliance
+reached directly: it reports only zero for it rather than a real figure, so
+switch it on from the appliance's page if its own reading is wanted.
 
 ## Reporting a problem
 

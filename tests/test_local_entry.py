@@ -566,6 +566,132 @@ async def test_choosing_a_programme_starts_it_where_nothing_can_be_chosen(
     assert link.programmed[-1] == (0x0109, [], True)
 
 
+VENTING = "Cooking.Common.Option.Hood.VentingLevel"
+INTENSIVE = "Cooking.Common.Option.Hood.IntensiveLevel"
+STAGES = {
+    0: "Cooking.Hood.EnumType.Stage.FanOff",
+    5: "Cooking.Hood.EnumType.Stage.FanStage05",
+}
+STRONG = {
+    0: "Cooking.Hood.EnumType.IntensiveStage.IntensiveStageOff",
+    1: "Cooking.Hood.EnumType.IntensiveStage.IntensiveStage1",
+}
+
+
+def _venting(coordinator: Any, intensive_access: str) -> str:
+    """The one programme there is, standing in for a hood's venting, with
+    both fan levels numbered and the intensive one running."""
+    from custom_components.homeconnect.capability import OPTION, Reading, feature
+    from custom_components.homeconnect.coordinator import Model
+
+    entries = coordinator.local.entries(HAID)
+    entries[0xD80C] = iddf.Entry(
+        uid=0xD80C, kind="option", key=VENTING, access="readWrite", values=STAGES
+    )
+    entries[0xD80D] = iddf.Entry(
+        uid=0xD80D, kind="option", key=INTENSIVE, access="readWrite", values=STRONG
+    )
+
+    def described(key: str, values: dict[int, str], access: str) -> Any:
+        found = feature(
+            {
+                "key": key,
+                "constraints": {"access": access, "allowedvalues": [*values.values()]},
+            },
+            OPTION,
+        )
+        assert found is not None
+        return found
+
+    program = "Cooking.Hob.Program.PowerLevel"
+    appliance = coordinator.data[HAID]
+    appliance.model = Model(
+        options={
+            program: {
+                VENTING: described(VENTING, STAGES, "readWrite"),
+                INTENSIVE: described(INTENSIVE, STRONG, intensive_access),
+            }
+        }
+    )
+    appliance.options = {
+        VENTING: Reading(value=STAGES[0]),
+        INTENSIVE: Reading(value=STRONG[1]),
+    }
+    appliance.active = program
+    return program
+
+
+async def test_a_hood_changes_an_option_by_starting_its_programme_again(
+    hass: HomeAssistant, talking: tuple[MockConfigEntry, Stub]
+) -> None:
+    """A hood answers an option written on its own and carries on as it was.
+    The app starts the running programme again with the option changed and
+    the other fan level off, so this does the same."""
+    made, link = talking
+    coordinator = made.runtime_data.coordinator
+    _venting(coordinator, "readWrite")
+
+    # Anything else takes the option written on its own, as it always has.
+    await coordinator.apply_option(HAID, VENTING, STAGES[5])
+    assert link.written == [(0xD80C, 5)]
+    assert link.programmed == []
+
+    coordinator.data[HAID].type = "Hood"
+    await coordinator.apply_option(HAID, VENTING, STAGES[5])
+    assert link.written == [(0xD80C, 5)]
+    assert link.programmed == [
+        (0x0109, [{"uid": 0xD80C, "value": 5}, {"uid": 0xD80D, "value": 0}], True)
+    ]
+    # Both show what was asked for until the hood says otherwise.
+    held = coordinator.data[HAID].options
+    assert (held[VENTING].value, held[INTENSIVE].value) == (STAGES[5], STRONG[0])
+
+    await coordinator.apply_option(HAID, INTENSIVE, STRONG[1])
+    assert link.programmed[-1] == (
+        0x0109,
+        [{"uid": 0xD80D, "value": 1}, {"uid": 0xD80C, "value": 0}],
+        True,
+    )
+
+    # With nothing running there is no programme to start again.
+    coordinator.data[HAID].active = None
+    await coordinator.apply_option(HAID, VENTING, STAGES[5])
+    assert link.written[-1] == (0xD80C, 5)
+    assert len(link.programmed) == 2
+
+
+async def test_a_hood_level_turned_off_leaves_the_other_alone(
+    hass: HomeAssistant, talking: tuple[MockConfigEntry, Stub]
+) -> None:
+    """The app never offers off as a stage, so it never pairs one. Turning the
+    intensive level off on a hood whose only intensive value is off must not
+    stop the fan it is venting with."""
+    made, link = talking
+    coordinator = made.runtime_data.coordinator
+    _venting(coordinator, "readWrite")
+    coordinator.data[HAID].type = "Hood"
+    coordinator.data[HAID].options[VENTING] = replace(
+        coordinator.data[HAID].options[VENTING], value=STAGES[5]
+    )
+    await coordinator.apply_option(HAID, INTENSIVE, STRONG[0])
+    assert link.programmed == [
+        (0x0109, [{"uid": 0xD80D, "value": 0}, {"uid": 0xD80C, "value": 5}], True)
+    ]
+
+
+async def test_a_hood_level_the_programme_does_not_let_be_set_is_not_sent(
+    hass: HomeAssistant, talking: tuple[MockConfigEntry, Stub]
+) -> None:
+    """Turning off a level the programme only reports would be refused, and
+    the whole start with it."""
+    made, link = talking
+    coordinator = made.runtime_data.coordinator
+    _venting(coordinator, "read")
+    coordinator.data[HAID].type = "Hood"
+    await coordinator.apply_option(HAID, VENTING, STAGES[5])
+    assert link.programmed == [(0x0109, [{"uid": 0xD80C, "value": 5}], True)]
+
+
 async def test_what_is_being_set_is_said_by_key_as_well_as_by_number(
     hass: HomeAssistant,
     talking: tuple[MockConfigEntry, Stub],

@@ -96,6 +96,16 @@ ABORT = "BSH.Common.Command.AbortProgram"
 # selected slot is read only. Only ever seen on a hood.
 HOOD = "Hood"
 
+# A hood's two fan levels and what each reads when it is off. The app sets
+# one to a stage with the other off, so the hood is never asked to run both,
+# and never offers off as a stage of its own.
+FAN_OFF = {
+    "Cooking.Common.Option.Hood.VentingLevel": "Cooking.Hood.EnumType.Stage.FanOff",
+    "Cooking.Common.Option.Hood.IntensiveLevel": (
+        "Cooking.Hood.EnumType.IntensiveStage.IntensiveStageOff"
+    ),
+}
+
 # What a change to one of these is a sign of: the appliance has moved into a
 # state where a different set of programmes and options applies.
 UNSETTLING = frozenset(
@@ -190,6 +200,25 @@ def carried_options(appliance: Appliance, program: str) -> dict[str, Any]:
         if value is not None:
             carried[key] = value
     return carried
+
+
+def _with_other_fan_off(appliance: Appliance, key: str, value: Any) -> dict[str, Any]:
+    """An option for a hood to start its programme again with, and the other
+    fan level off alongside where one is set to a stage and the programme
+    lets the other be set to off."""
+    options = {key: value}
+    if key not in FAN_OFF or value == FAN_OFF[key]:
+        return options
+    for other, off in FAN_OFF.items():
+        described = appliance.option(other)
+        if (
+            other != key
+            and described is not None
+            and described.writable_now
+            and off in described.values
+        ):
+            options[other] = off
+    return options
 
 
 @dataclass
@@ -855,7 +884,8 @@ class HomeConnectCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
 
         An option that can only be given as a programme starts is held here
         until it does, since the cloud takes it, answers as though it worked
-        and quietly ignores it.
+        and quietly ignores it. A hood reached directly does the same with any
+        option of a running programme, which is why it is started again.
         """
         appliance = self.data[haid]
         described = appliance.option(key)
@@ -863,13 +893,25 @@ class HomeConnectCoordinator(DataUpdateCoordinator[dict[str, Appliance]]):
             appliance.pending[key] = value
             self.async_set_updated_data(self.data)
             return
+        sent = {key: value}
         if (local := self._local_for(haid)) is not None:
-            await local.write(haid, key, value)
+            if appliance.type == HOOD and (running := appliance.active) is not None:
+                sent = _with_other_fan_off(appliance, key, value)
+                await local.program(
+                    haid,
+                    running,
+                    sent,
+                    start=True,
+                    extra=carried_options(appliance, running),
+                )
+            else:
+                await local.write(haid, key, value)
         else:
             await self.api.set_option(
                 haid, ACTIVE if appliance.running else SELECTED, key, value
             )
-        appliance.options[key] = _asked_for(described, value)
+        for name, asked in sent.items():
+            appliance.options[name] = _asked_for(appliance.option(name), asked)
         self.async_set_updated_data(self.data)
 
     async def select_program(self, haid: str, program: str) -> None:
