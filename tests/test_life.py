@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -51,6 +52,7 @@ from custom_components.homeconnect.coordinator import (
     SETTLE,
     HomeConnectCoordinator,
 )
+from custom_components.homeconnect.entity import options
 from custom_components.homeconnect.events import Event
 from custom_components.homeconnect.http import issue_id
 
@@ -367,6 +369,34 @@ async def test_a_key_that_moved_platform_loses_the_entity_it_was(
     assert registry.async_get("switch.washer_child_lock") is not None
     assert f"{left.entity_id} is a switch now" in caplog.text
     assert HAID.rsplit("-", 1)[-1] not in caplog.text
+
+
+async def test_an_option_one_programme_lets_be_set_stays_a_control(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A hood takes its venting level under manual venting and only reports it
+    under its other programmes. Whichever order the programmes come in, the
+    option is a control, and the tidying leaves that control alone."""
+    made = await set_up(hass, aioclient_mock, "washer")
+    coordinator = made.runtime_data.coordinator
+    appliance = coordinator.data[HAID]
+    key = "LaundryCare.Washer.Option.Temperature"
+    settable = appliance.model.options["LaundryCare.Washer.Program.Cotton"][key]
+    reported = replace(settable, access="read")
+    registry = er.async_get(hass)
+    control = registry.async_get_entity_id("select", DOMAIN, f"{HAID}-{key}")
+    assert control is not None
+    kept = registry.async_get(control)
+    assert kept is not None
+
+    for first, second in ((reported, settable), (settable, reported)):
+        appliance.model.options = {"First": {key: first}, "Second": {key: second}}
+        assert (HAID, key) in options(coordinator, "select")
+        _forget_what_moved(hass, made, coordinator)
+        await hass.async_block_till_done()
+        again = registry.async_get(control)
+        assert again is not None
+        assert again.id == kept.id
 
 
 async def test_a_lamp_keeps_its_light(

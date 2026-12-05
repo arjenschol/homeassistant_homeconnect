@@ -66,6 +66,7 @@ from .const import (
     MIXED,
 )
 from .coordinator import NEVER_ANSWERED, HomeConnectCoordinator
+from .entity import every_option
 from .errors import HomeConnectAuthError, HomeConnectError
 from .events import HomeConnectStream
 from .http import hidden_id, issue_id
@@ -384,12 +385,13 @@ def _forget_what_moved(
     Only a key the appliance still describes is considered, and only where the
     description gives one answer for it. Anything else is left alone: an
     entity taken away is a history thrown away, and that cannot be undone.
+    An option is judged by the description its entity is made from, which is
+    not always that of the last programme to name it.
     """
     belongs: dict[str, set[str | None]] = {}
     for haid, appliance in coordinator.data.items():
         described = dict(appliance.model.settings)
-        for options in appliance.model.options.values():
-            described.update(options)
+        described.update((found.key, found) for found in every_option(appliance))
         for key, found in described.items():
             # A lamp is several keys gathered into one light, so what any of
             # them would have become on its own says nothing about it.

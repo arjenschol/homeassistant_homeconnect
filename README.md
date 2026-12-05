@@ -232,7 +232,10 @@ Four details worth knowing, because they look like faults and are not:
 - **The programme decides what can be adjusted.** A cotton wash takes a
   temperature and a spin speed that a wool wash will not, so the options that
   belong to another programme go unavailable rather than disappearing. They
-  come back when that programme is chosen again. Some appliances report
+  come back when that programme is chosen again. An option one programme
+  lets be set and another only reports is a control all the same, unavailable
+  under the programme that only reports it: a hood takes its venting level
+  under manual venting alone. Some appliances report
   readings with the programme that its description leaves out: a dishwasher
   over the cloud does it with its energy and water forecasts and the time
   left. Those become sensors all the same, there while the programme reports

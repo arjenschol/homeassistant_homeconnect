@@ -391,7 +391,7 @@ def options(
     programme is one that cannot be put on a dashboard.
     """
     for haid, appliance in coordinator.data.items():
-        for described in _every_option(appliance):
+        for described in every_option(appliance):
             if described.key not in DELAYED and platform_for(described) == platform:
                 yield haid, described.key
         if platform == SENSOR:
@@ -422,19 +422,25 @@ def delayed_options(
 ) -> Iterator[tuple[str, str]]:
     """The delayed-start options, which the time platform claims for itself."""
     for haid, appliance in coordinator.data.items():
-        for described in _every_option(appliance):
+        for described in every_option(appliance):
             if described.key in DELAYED:
                 yield haid, described.key
 
 
-def _every_option(appliance: Appliance) -> Iterable[Feature]:
-    """Each option of each programme this appliance has described, once."""
-    seen: set[str] = set()
+def every_option(appliance: Appliance) -> Iterable[Feature]:
+    """Each option of each programme this appliance has described, once.
+
+    An option one programme lets be set and another only reports is offered
+    to set, and is unavailable while a programme that only reports it is in
+    force: a hood takes its venting level under manual venting alone.
+    """
+    found: dict[str, Feature] = {}
     for options_of in appliance.model.options.values():
         for key, described in options_of.items():
-            if key not in seen:
-                seen.add(key)
-                yield described
+            held = found.get(key)
+            if held is None or (described.writable and not held.writable):
+                found[key] = described
+    return found.values()
 
 
 def statuses(
