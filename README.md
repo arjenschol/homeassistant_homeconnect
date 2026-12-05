@@ -487,7 +487,9 @@ description marks a slot `fullOptionSet`, as an oven does, every option the
 programme is set to run with goes along too: such an oven acknowledges a start
 without them and stays ready. A hood describes its selected slot as read
 only and refuses a programme put there, so on a hood described that way
-choosing a programme starts it, the way the app does. The Wi-Fi signal strength reading is
+choosing a programme starts it, the way the app does. A programme other than
+the one the hood is on starts with its options at the values the description
+gives it, since what the hood reports still belongs to the last programme. The Wi-Fi signal strength reading is
 left switched off this way too: reached directly an appliance reports only
 zero for it rather than a real figure, so switch it on from the appliance's
 page if its own reading is wanted.

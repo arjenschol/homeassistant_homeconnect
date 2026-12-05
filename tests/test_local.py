@@ -888,6 +888,7 @@ def _oven_with(
         connected=True,
         model=Model(options={program: described}),
         options={key: Reading(value=value) for key, value in held.items()},
+        selected=program,
     )
 
 
@@ -912,3 +913,114 @@ def test_an_oven_says_the_options_again_when_it_starts() -> None:
         "BSH.Common.Option.Duration": 300,
     }
     assert carried_options(oven, "Cooking.Oven.Program.HeatingMode.Other") == {}
+
+
+def test_a_programme_says_what_its_options_start_at() -> None:
+    """The description writes a default as the member's number, under the
+    programme it belongs to, and it is spelled the way values are."""
+    from custom_components.homeconnect.iddf import Entry
+
+    level = "Cooking.Common.Option.Hood.VentingLevel"
+    stages = {
+        0: "Cooking.Hood.EnumType.Stage.FanOff",
+        2: "Cooking.Hood.EnumType.Stage.FanStage02",
+    }
+    entries = {
+        0xD80B: Entry(
+            uid=0xD80B, kind="program", key="Cooking.Common.Program.Hood.Venting"
+        ),
+        0xD80C: Entry(
+            uid=0xD80C, kind="option", key=level, access="readWrite", values=stages
+        ),
+        0xD80BD80C: Entry(
+            uid=0xD80BD80C,
+            kind="option",
+            key=level,
+            access="readWrite",
+            values=stages,
+            under=0xD80B,
+            default="2",
+        ),
+    }
+    described = local.describe(entries)
+    found = described.options["Cooking.Common.Program.Hood.Venting"][level]
+    assert found.default == "Cooking.Hood.EnumType.Stage.FanStage02"
+
+    # And it is kept with the rest of the description between starts.
+    known = local.Known(key="AAAA", iv=None, entries=entries)
+    read = local.Known.from_stored(known.as_stored())
+    assert read is not None
+    assert read.entries[0xD80BD80C].default == "2"
+
+
+def test_a_default_is_read_as_what_the_thing_holds() -> None:
+    """A figure is a figure and a flag a flag, but a hob's presence token is
+    text and defaults to the text "0", not to nought."""
+    from custom_components.homeconnect.iddf import Entry
+
+    def default(written: str, content: int | None = None) -> Any:
+        entry = Entry(uid=1, kind="option", key="K", content=content, default=written)
+        return local._default(entry)
+
+    assert default("180", 0x02) == 180
+    assert default("1.5", 0x11) == 1.5
+    assert default("false", 0x01) is False
+    assert default("0", 0x05) == "0"
+
+
+def test_another_programme_starts_at_its_own_defaults() -> None:
+    """A hood starts a programme the moment it is picked, while what it reports
+    is still the last programme's. Starting manual venting with the fan off
+    because the automatic programme had it off is not what was asked for."""
+    from custom_components.homeconnect.capability import OPTION, Reading, feature
+    from custom_components.homeconnect.coordinator import (
+        Appliance,
+        Model,
+        carried_options,
+    )
+
+    level = "Cooking.Common.Option.Hood.VentingLevel"
+    stages = [
+        "Cooking.Hood.EnumType.Stage.FanOff",
+        "Cooking.Hood.EnumType.Stage.FanStage02",
+    ]
+    settable = feature(
+        {
+            "key": level,
+            "constraints": {
+                "access": "readWrite",
+                "allowedvalues": stages,
+                "default": stages[1],
+            },
+        },
+        OPTION,
+    )
+    reported = feature({"key": level, "constraints": {"access": "read"}}, OPTION)
+    assert settable is not None
+    assert reported is not None
+    hood = Appliance(
+        id="BOSCH-HOOD-1",
+        name="Hood",
+        brand="Bosch",
+        vib="DWK91LT60",
+        enumber="DWK91LT60/06",
+        type="Hood",
+        serial="1",
+        connected=True,
+        model=Model(
+            options={
+                "Cooking.Common.Program.Hood.Automatic": {level: reported},
+                "Cooking.Common.Program.Hood.Venting": {level: settable},
+            }
+        ),
+        options={level: Reading(value=stages[0])},
+        active="Cooking.Common.Program.Hood.Automatic",
+    )
+    assert carried_options(hood, "Cooking.Common.Program.Hood.Venting") == {
+        level: stages[1]
+    }
+    # Back on the programme it is running, what it reports is what it runs with.
+    hood.active = "Cooking.Common.Program.Hood.Venting"
+    assert carried_options(hood, "Cooking.Common.Program.Hood.Venting") == {
+        level: stages[0]
+    }

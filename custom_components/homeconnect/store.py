@@ -53,7 +53,8 @@ from .const import DOMAIN
 # past and so kept only the widest. 5: whether a programme slot wants every
 # option named, without which an oven acknowledges a start and stays ready.
 # 6: the enumerations a description narrows itself, without which a hood's
-# power state has no values and is left a reading.
+# power state has no values and is left a reading, and the value each
+# programme starts an option at.
 STORE_VERSION = 6
 
 

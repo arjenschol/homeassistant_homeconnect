@@ -143,6 +143,8 @@ class Entry:
     # Written on a programme slot: whether the message that fills it is to
     # name every option the programme runs with, not only those changed.
     full_option_set: bool = False
+    # The value a programme starts an option at, as the description writes it.
+    default: str | None = None
 
     @property
     def readable(self) -> bool:
@@ -249,6 +251,7 @@ def _entry(
         execution=element.get("execution"),
         static=element.get("initValue"),
         full_option_set=str(element.get("fullOptionSet")).lower() == "true",
+        default=element.get("default"),
     )
 
 

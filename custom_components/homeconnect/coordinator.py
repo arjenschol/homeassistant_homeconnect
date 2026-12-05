@@ -170,15 +170,26 @@ class Model:
 def carried_options(appliance: Appliance, program: str) -> dict[str, Any]:
     """What the programme is set to run with, for an appliance that wants
     every option named on start. Whether it does is the description's to say,
-    so local control decides whether these go."""
+    so local control decides whether these go.
+
+    The readings belong to the programme the appliance is on. Another one
+    starts at the defaults its description gives: a hood starts a programme
+    the moment it is picked, while what it reports is still the last one's.
+    """
     described = appliance.model.options.get(program, {})
-    return {
-        key: appliance.options[key].value
-        for key, feature in described.items()
-        if feature.writable
-        and key in appliance.options
-        and appliance.options[key].value is not None
-    }
+    own = program == appliance.program
+    carried = {}
+    for key, option in described.items():
+        if not option.writable:
+            continue
+        if own:
+            held = appliance.options.get(key)
+            value = held.value if held is not None else None
+        else:
+            value = option.default
+        if value is not None:
+            carried[key] = value
+    return carried
 
 
 @dataclass

@@ -48,7 +48,7 @@ from homeassistant.core import HomeAssistant, callback
 from zeroconf import ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
-from .capability import OPTION, SETTING, STATUS, Feature, Reading
+from .capability import NOT_A_FIGURE, OPTION, SETTING, STATUS, Feature, Reading
 from .content import content
 from .errors import HomeConnectError
 from .hcp import readable
@@ -102,7 +102,33 @@ def _feature(entry: Entry, kind: str) -> Feature:
         maximum=entry.maximum,
         step=entry.step,
         execution=entry.execution,
+        default=_default(entry),
     )
+
+
+def _default(entry: Entry) -> Any:
+    """The value a programme starts an option at, spelled as values are.
+
+    The description writes it as text: a member's number, a figure, true or
+    false, or text itself where the thing holds text, such as a hob's presence
+    token defaulting to "0".
+    """
+    written = entry.default
+    if written is None:
+        return None
+    _, carried = content(entry.content) or ("", "")
+    if carried in NOT_A_FIGURE:
+        return written
+    if written.lower() in ("true", "false"):
+        return written.lower() == "true"
+    try:
+        return named_value(entry, int(written))
+    except ValueError:
+        pass
+    try:
+        return float(written)
+    except ValueError:
+        return written
 
 
 # Where an appliance keeps what it is doing and what it is set to do. Both
@@ -143,6 +169,7 @@ def _refined(root: Entry, over: Entry) -> Entry:
         maximum=over.maximum if over.maximum is not None else root.maximum,
         step=over.step if over.step is not None else root.step,
         values=over.values or root.values,
+        default=over.default if over.default is not None else root.default,
         access=over.access,
         under=over.under,
     )
@@ -434,6 +461,7 @@ class Known:
                     "static": entry.static,
                     "under": entry.under,
                     "full_option_set": entry.full_option_set,
+                    "default": entry.default,
                 }
                 for uid, entry in self.entries.items()
             },
@@ -476,6 +504,7 @@ class Known:
                         # root thing, both of which read as under no programme.
                         under=one.get("under"),
                         full_option_set=bool(one.get("full_option_set")),
+                        default=one.get("default"),
                     )
                     for uid, one in stored["entries"].items()
                 },
