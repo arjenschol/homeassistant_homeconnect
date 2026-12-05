@@ -290,6 +290,10 @@ def feature(node: Mapping[str, Any], kind: str) -> Feature | None:
 # The one setting offered to set whatever its description says about writing.
 POWER_STATE = "BSH.Common.Setting.PowerState"
 
+# Settings left as readings however writable they are described. Turning the
+# Wi-Fi off from here would cut the only way back to the appliance.
+NEVER_WRITTEN = frozenset({"BSH.Common.Setting.NetworkInterface"})
+
 
 def platform_for(found: Feature) -> str | None:
     """What kind of entity a feature becomes, or nothing if it becomes none.
@@ -308,9 +312,18 @@ def platform_for(found: Feature) -> str | None:
     values to choose from is offered as something to set where the appliance
     says as it goes whether it will take it. The cloud describes it once, so
     there it stays a reading rather than a control that is never available.
+
+    The network interface goes the other way: it stays a reading however
+    writable it is described, since switching the Wi-Fi off from here would
+    leave no way back to the appliance.
     """
-    if found.writable or (
-        found.key == POWER_STATE and found.live is not None and len(found.values) >= 2
+    if found.key not in NEVER_WRITTEN and (
+        found.writable
+        or (
+            found.key == POWER_STATE
+            and found.live is not None
+            and len(found.values) >= 2
+        )
     ):
         if found.boolean or found.switchable:
             return SWITCH

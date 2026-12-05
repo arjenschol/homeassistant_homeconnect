@@ -177,6 +177,25 @@ def test_a_number_nobody_named_is_left_out() -> None:
     assert 0x0999 not in iddf.parse(MAPPING, extra)
 
 
+def test_an_enumeration_the_description_narrows_takes_the_mapped_names() -> None:
+    """A hood's power state is off and on only, written as an enumeration of
+    the description's own declared a subset of the full one, which is the only
+    one the mapping names. Read without the parent, it has no values at all."""
+    narrowed = DESCRIPTION.replace(
+        b'uid="0x0100" access="readWrite" available="true" enumerationType="0x0200"',
+        b'uid="0x0100" access="readWrite" available="true" enumerationType="0x1019"',
+    ).replace(
+        b"</device>",
+        b'<enumerationTypeList><enumerationType enid="1019" subsetOf="0200">'
+        b'<enumeration value="1"/><enumeration value="2"/>'
+        b'<enumeration value="9"/></enumerationType></enumerationTypeList></device>',
+    )
+    assert iddf.parse(MAPPING, narrowed)[0x0100].values == {
+        1: "BSH.Common.EnumType.PowerState.Off",
+        2: "BSH.Common.EnumType.PowerState.On",
+    }
+
+
 def test_a_description_that_does_not_read_says_so() -> None:
     with pytest.raises(HomeConnectError, match="does not read"):
         iddf.parse(b"<not xml", DESCRIPTION)

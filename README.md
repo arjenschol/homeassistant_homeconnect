@@ -441,7 +441,12 @@ Home Assistant is set to. The units are the same either way, because a
 description says what each thing is as well as how large it may be; and where
 a programme puts its own tighter limits on an option it shares, those are read
 from the description too, so a number stops where the chosen programme stops
-rather than at the widest the appliance could ever allow. And stopping a
+rather than at the widest the appliance could ever allow. A description may
+also narrow a list of choices itself, as a hood does to make its power state
+off and on only; the names come from the full list, so the power state is a
+switch there. The network interface stays a reading even where the
+description lets it be written, since switching the Wi-Fi off from here would
+leave no way back to the appliance. And stopping a
 programme is the appliance's own stop command rather than emptying
 the programme slot, which comes to the same thing but is only offered by an
 appliance that describes that command.

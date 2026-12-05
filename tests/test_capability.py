@@ -187,6 +187,25 @@ def test_a_read_only_power_state_from_the_cloud_stays_a_reading() -> None:
     assert platform_for(found) is SENSOR
 
 
+def test_the_network_interface_stays_a_reading_though_writable() -> None:
+    """Turning the Wi-Fi off from here would leave no way back to it."""
+    found = feature(
+        {
+            "key": "BSH.Common.Setting.NetworkInterface",
+            "constraints": {
+                "allowedvalues": [
+                    "BSH.Common.EnumType.NetworkInterface.Off",
+                    "BSH.Common.EnumType.NetworkInterface.WiFi",
+                ],
+                "access": "readWrite",
+            },
+        },
+        SETTING,
+    )
+    assert found is not None
+    assert platform_for(found) is SENSOR
+
+
 def test_another_read_only_choice_stays_a_reading() -> None:
     found = feature(
         {

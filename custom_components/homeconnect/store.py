@@ -52,7 +52,9 @@ from .const import DOMAIN
 # 4: each programme's own limits on its options, which an older store read
 # past and so kept only the widest. 5: whether a programme slot wants every
 # option named, without which an oven acknowledges a start and stays ready.
-STORE_VERSION = 5
+# 6: the enumerations a description narrows itself, without which a hood's
+# power state has no values and is left a reading.
+STORE_VERSION = 6
 
 
 class ModelStore(Store[dict[str, Any]]):

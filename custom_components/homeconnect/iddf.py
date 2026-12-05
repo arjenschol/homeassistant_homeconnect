@@ -87,6 +87,8 @@ FEATURE = "refUID"
 ENUM = "refENID"
 ENUM_KEY = "enumKey"
 MEMBER = "refValue"
+# How the description itself writes an enumeration narrowed from a mapped one.
+SUBSET = "subsetOf"
 
 
 def _number(written: str | None) -> int | None:
@@ -187,6 +189,38 @@ def _named(
     return keys, enums
 
 
+def _subsets(
+    description: ElementTree.Element, enums: dict[int, dict[int, str]]
+) -> dict[int, dict[int, str]]:
+    """The enumerations a description narrows from one the mapping names.
+
+    A hood's power state takes only off and on, so its description declares
+    an enumeration of its own as a subset of the full one and lists the
+    member numbers it keeps. The mapping names only the full one, so the
+    names are taken from there.
+    """
+    found: dict[int, dict[int, str]] = {}
+    for element in description.iter():
+        if element.tag.rpartition("}")[2] != "enumerationType":
+            continue
+        enum = _number(element.get("enid"))
+        of = _number(element.get(SUBSET))
+        parent = enums.get(of) if of is not None else None
+        if enum is None or parent is None or enum in enums:
+            continue
+        members: dict[int, str] = {}
+        for member in element:
+            try:
+                number = int(member.get("value") or "")
+            except ValueError:
+                continue
+            if number in parent:
+                members[number] = parent[number]
+        if members:
+            found[enum] = members
+    return found
+
+
 def _entry(
     element: ElementTree.Element,
     uid: int,
@@ -229,6 +263,7 @@ def parse(mapping_xml: bytes, description_xml: bytes) -> dict[int, Entry]:
         ) from err
 
     keys, enums = _named(mapping)
+    enums.update(_subsets(description, enums))
     entries: dict[int, Entry] = {}
 
     def walk(element: ElementTree.Element, under: int | None) -> None:
