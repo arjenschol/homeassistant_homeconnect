@@ -3,6 +3,9 @@
 // what the run will cost in energy and water on coloured bars, the options as
 // pills with an icon each, the power and the child lock to hand, and a start
 // and a stop, with the door warning across the top while the door is open.
+// While a programme runs, what the appliance is doing, how far along it is
+// and when it should be done take the place of nothing: they go above the
+// forecasts, and the duration counts down what is left.
 //
 // It reads and drives the entities the integration already makes, so there is
 // nothing to wire up: the programme select, the power switch or select, the
@@ -45,6 +48,8 @@ const KEYED = {
   programme: ["select", "program"],
   start: ["button", "start_program"],
   stop: ["button", "stop_program"],
+  // When the run should be over, worked out by the integration.
+  finish: ["sensor", "finish_at"],
 };
 
 // The other one-of-a-kind readings and controls take their names from the
@@ -60,6 +65,11 @@ const FIELDS = {
   energy: /^sensor\..*_energy_forecast$/,
   water: /^sensor\..*_water_forecast$/,
   remaining: /^sensor\..*_remaining_program(?:me)?_time$/,
+  progress: /^sensor\..*_program(?:me)?_progress$/,
+  operation: /^sensor\..*_operation_state$/,
+  // Only some dishwashers can be paused from afar; most cannot.
+  pause: /^button\..*_pause_program(?:me)?$/,
+  resume: /^button\..*_resume_program(?:me)?$/,
   door: /^binary_sensor\..*_door_state$/,
 };
 
@@ -73,6 +83,17 @@ function role(entity_id, entity) {
   }
   return null;
 }
+
+// The operation states in which a programme is under way, or has just been,
+// and the card shows how far along it is instead of only what it would cost.
+const UNDER_WAY = new Set([
+  "DelayedStart",
+  "Run",
+  "Pause",
+  "ActionRequired",
+  "Aborting",
+  "Finished",
+]);
 
 // How many bits a forecast bar is drawn in, the way the app draws it.
 const SEGMENTS = 5;
@@ -167,6 +188,15 @@ class HomeConnectDishwasherCard extends HTMLElement {
     return state ? state.state : undefined;
   }
 
+  // A duration in seconds, whatever unit it is shown in.
+  _seconds(entity_id) {
+    const state = entity_id && this._hass && this._hass.states[entity_id];
+    if (!state) return NaN;
+    const value = Number(state.state);
+    const unit = state.attributes && state.attributes.unit_of_measurement;
+    return value * ({ min: 60, h: 3600, d: 86400 }[unit] || 1);
+  }
+
   _call(entity_id, domain, service, extra) {
     if (!entity_id || !this._hass) return;
     this._hass.callService(domain, service, { entity_id, ...(extra || {}) });
@@ -246,10 +276,18 @@ class HomeConnectDishwasherCard extends HTMLElement {
           <span>Please close the door.</span>
         </div>
         ${programme}
+        <div class="run" hidden>
+          <div class="run-head">
+            <span class="op" data-k="operation"></span>
+            <span class="pct" data-k="progress"></span>
+          </div>
+          <div class="track"><span class="fill"></span></div>
+          <div class="cap" data-k="finish"></div>
+        </div>
         <div class="stats">
           <div class="stat"><span class="cap">Energy</span><span class="num" data-k="energy">—</span>${bar("energy")}</div>
           <div class="stat"><span class="cap">Water</span><span class="num" data-k="water">—</span>${bar("water")}</div>
-          <div class="stat"><span class="cap">Duration</span><span class="num" data-k="remaining">—</span></div>
+          <div class="stat"><span class="cap" data-k="duration-cap">Duration</span><span class="num" data-k="remaining">—</span></div>
         </div>
         <div class="opts-head" ${present.length ? "" : "hidden"}>Options</div>
         <div class="opts">${pills}</div>
@@ -288,7 +326,7 @@ class HomeConnectDishwasherCard extends HTMLElement {
     }
     this.shadowRoot
       .querySelector(".go")
-      .addEventListener("click", () => this._call(this._found.start, "button", "press"));
+      .addEventListener("click", () => this._call(this._press, "button", "press"));
     this.shadowRoot
       .querySelector(".stop")
       .addEventListener("click", () => this._call(this._found.stop, "button", "press"));
@@ -333,8 +371,36 @@ class HomeConnectDishwasherCard extends HTMLElement {
 
     const num = root.querySelector('[data-k="remaining"]');
     if (num) {
-      const left = Number(this._value(found.remaining));
+      const left = this._seconds(found.remaining);
       num.textContent = left > 0 ? clock(left) : "—";
+    }
+
+    // While a programme is under way: what the appliance says it is doing,
+    // how far along it is, and when it should be done.
+    const op = this._hass.states[found.operation];
+    const key = op ? leaf((op.attributes && op.attributes.value) || op.state) : undefined;
+    const busy = UNDER_WAY.has(key);
+    const run = root.querySelector(".run");
+    if (run) {
+      run.hidden = !busy;
+      const dur = root.querySelector('[data-k="duration-cap"]');
+      if (dur) dur.textContent = busy ? "Remaining" : "Duration";
+      if (busy) {
+        root.querySelector('[data-k="operation"]').textContent = op.state;
+        const raw = this._value(found.progress);
+        const pct = Number(raw);
+        const known = raw !== undefined && raw !== "" && !Number.isNaN(pct);
+        const shown = key === "Finished" ? 100 : known ? Math.max(0, Math.min(100, pct)) : null;
+        root.querySelector('[data-k="progress"]').textContent =
+          shown == null ? "" : `${Math.round(shown)}%`;
+        root.querySelector(".track .fill").style.width = `${shown == null ? 0 : shown}%`;
+        const end = this._value(found.finish);
+        const at = end ? new Date(end) : null;
+        root.querySelector('[data-k="finish"]').textContent =
+          at && !Number.isNaN(at.getTime()) && key !== "Finished"
+            ? `Ready at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+            : "";
+      }
     }
 
     for (const option of present) {
@@ -348,8 +414,40 @@ class HomeConnectDishwasherCard extends HTMLElement {
       pill.classList.toggle("on", value === "on");
     }
 
+    // The start button says what the appliance is doing once it is under way,
+    // and becomes a pause or a resume where the appliance takes one.
     const go = root.querySelector(".go");
-    if (go) go.disabled = !found.start || !door.hidden;
+    if (go) {
+      // A button's state is when it was last pressed, or unknown if never.
+      const usable = (id) => {
+        const value = this._value(id);
+        return value !== undefined && value !== "unavailable";
+      };
+      let label = "Start";
+      let icon = "mdi:play";
+      let press = found.start;
+      if (busy) {
+        press = null;
+        if (key === "Run" && usable(found.pause)) {
+          [label, icon, press] = ["Pause", "mdi:pause", found.pause];
+        } else if (key === "Pause" && usable(found.resume)) {
+          [label, icon, press] = ["Resume", "mdi:play", found.resume];
+        } else {
+          [label, icon] = {
+            DelayedStart: ["Waiting to start", "mdi:timer-sand"],
+            Pause: ["Paused", "mdi:pause"],
+            ActionRequired: ["Needs attention", "mdi:alert-circle-outline"],
+            Aborting: ["Stopping", "mdi:stop"],
+            Finished: ["Finished", "mdi:check"],
+          }[key] || ["Running", "mdi:progress-clock"];
+        }
+      }
+      this._press = press;
+      go.querySelector("span").textContent = label;
+      go.querySelector("ha-icon").setAttribute("icon", icon);
+      go.classList.toggle("busy", busy && !press);
+      go.disabled = !press || (!busy && door && !door.hidden);
+    }
     const stop = root.querySelector(".stop");
     if (stop) stop.disabled = !found.stop;
   }
@@ -427,6 +525,16 @@ const STYLE = `
               border: 1px solid var(--divider-color); }
     .picker.prog { font-weight: 700; color: var(--primary-color); text-align: right;
                    border: none; background: transparent; max-width: 60%; }
+    .run { padding: 14px 16px; border-radius: 16px; margin-bottom: 16px;
+           background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+    .run-head { display: flex; justify-content: space-between; align-items: baseline;
+                gap: 12px; margin-bottom: 8px; font-weight: 700;
+                color: var(--primary-text-color); }
+    .run-head .pct { font-size: 1.25em; color: var(--primary-color); }
+    .track { height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 8px;
+             background: var(--divider-color); }
+    .track .fill { display: block; height: 100%; width: 0; border-radius: 4px;
+                   background: var(--primary-color); transition: width .6s ease; }
     .field { display: flex; flex-direction: column; gap: 5px; flex: 1 1 auto; min-width: 130px; }
     .field .picker { width: 100%; }
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;
@@ -464,6 +572,7 @@ const STYLE = `
     .go { background: var(--primary-color); color: var(--text-primary-color, #fff); }
     .stop { background: var(--secondary-background-color); color: var(--primary-text-color); }
     .actions button:disabled { opacity: .5; cursor: default; }
+    .actions .go.busy:disabled { opacity: 1; }
   </style>`;
 
 // The little form shown when the card is edited: pick the dishwasher, name it.
