@@ -307,10 +307,12 @@ it, so a pill greys out while a programme that has never heard of it is
 selected rather than sitting there doing nothing.
 
 Once a programme is under way the card says so: what the appliance reports
-it is doing, how far along it is on a bar, and when it should be done, while
+it is doing, how far along it is on a bar, and when it should be done in the
+time format your profile asks for, while
 the duration counts down what is left. The start button reads Running,
 Waiting to start or Finished instead, and becomes a pause or a resume on a
-dishwasher that can be paused from afar, which most cannot.
+dishwasher that can be paused from afar, which most cannot. The programme
+and its options are locked until the run is over.
 
     type: custom:homeconnect-dishwasher-card
 

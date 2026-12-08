@@ -95,6 +95,16 @@ const UNDER_WAY = new Set([
   "Finished",
 ]);
 
+// What each of those reads as on the card.
+const DOING = {
+  DelayedStart: "Delayed start",
+  Run: "Running",
+  Pause: "Paused",
+  ActionRequired: "Needs attention",
+  Aborting: "Stopping",
+  Finished: "Finished",
+};
+
 // How many bits a forecast bar is drawn in, the way the app draws it.
 const SEGMENTS = 5;
 
@@ -186,6 +196,23 @@ class HomeConnectDishwasherCard extends HTMLElement {
     if (!entity_id || !this._hass) return undefined;
     const state = this._hass.states[entity_id];
     return state ? state.state : undefined;
+  }
+
+  // A time of day the way the user's profile asks for it: in the language
+  // Home Assistant is set to, or the browser's own, and in 12 or 24 hours
+  // where the profile says which.
+  _time(date) {
+    const locale = this._hass.locale || {};
+    const format = locale.time_format;
+    const options = { hour: "2-digit", minute: "2-digit" };
+    if (format === "12") options.hour12 = true;
+    if (format === "24") options.hour12 = false;
+    const language = format === "system" ? undefined : locale.language || this._hass.language;
+    try {
+      return date.toLocaleTimeString(language, options);
+    } catch (_err) {
+      return date.toLocaleTimeString(undefined, options);
+    }
   }
 
   // A duration in seconds, whatever unit it is shown in.
@@ -282,7 +309,7 @@ class HomeConnectDishwasherCard extends HTMLElement {
             <span class="pct" data-k="progress"></span>
           </div>
           <div class="track"><span class="fill"></span></div>
-          <div class="cap" data-k="finish"></div>
+          <div class="when" data-k="finish"></div>
         </div>
         <div class="stats">
           <div class="stat"><span class="cap">Energy</span><span class="num" data-k="energy">—</span>${bar("energy")}</div>
@@ -350,7 +377,17 @@ class HomeConnectDishwasherCard extends HTMLElement {
     const door = root.querySelector(".door");
     if (door) door.hidden = this._value(found.door) !== "on";
 
-    this._fill(this._pick("programme"), found.programme);
+    // Whether a programme is under way, read from the appliance's own key so
+    // it holds in every language.
+    const op = this._hass.states[found.operation];
+    const key = op ? leaf((op.attributes && op.attributes.value) || op.state) : undefined;
+    const busy = UNDER_WAY.has(key);
+
+    // A programme and its options are chosen before it starts, and the
+    // appliance turns down a change to either once it is under way.
+    const picker = this._pick("programme");
+    this._fill(picker, found.programme);
+    if (picker && busy) picker.disabled = true;
     const power = this._pick("power");
     if (power && power.tagName === "BUTTON")
       power.classList.toggle("on", this._value(found.power) === "on");
@@ -377,16 +414,16 @@ class HomeConnectDishwasherCard extends HTMLElement {
 
     // While a programme is under way: what the appliance says it is doing,
     // how far along it is, and when it should be done.
-    const op = this._hass.states[found.operation];
-    const key = op ? leaf((op.attributes && op.attributes.value) || op.state) : undefined;
-    const busy = UNDER_WAY.has(key);
     const run = root.querySelector(".run");
     if (run) {
       run.hidden = !busy;
       const dur = root.querySelector('[data-k="duration-cap"]');
       if (dur) dur.textContent = busy ? "Remaining" : "Duration";
       if (busy) {
-        root.querySelector('[data-k="operation"]').textContent = op.state;
+        // Reached directly, the appliance gives its key and no words for it,
+        // so the card has its own; anything it does not know is shown as is.
+        root.querySelector('[data-k="operation"]').textContent =
+          DOING[key] || (op.state && !op.state.includes(".") ? op.state : key);
         const raw = this._value(found.progress);
         const pct = Number(raw);
         const known = raw !== undefined && raw !== "" && !Number.isNaN(pct);
@@ -398,7 +435,7 @@ class HomeConnectDishwasherCard extends HTMLElement {
         const at = end ? new Date(end) : null;
         root.querySelector('[data-k="finish"]').textContent =
           at && !Number.isNaN(at.getTime()) && key !== "Finished"
-            ? `Ready at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+            ? `Ready at ${this._time(at)}`
             : "";
       }
     }
@@ -410,7 +447,7 @@ class HomeConnectDishwasherCard extends HTMLElement {
       // drops a call to an entity that is not there, so a pill left pressable
       // would do nothing at all and say nothing about why.
       const value = this._value(found.options[option.slug]);
-      pill.disabled = value === undefined || value === "unavailable";
+      pill.disabled = busy || value === undefined || value === "unavailable";
       pill.classList.toggle("on", value === "on");
     }
 
@@ -531,6 +568,7 @@ const STYLE = `
                 gap: 12px; margin-bottom: 8px; font-weight: 700;
                 color: var(--primary-text-color); }
     .run-head .pct { font-size: 1.25em; color: var(--primary-color); }
+    .when { font-size: .9em; color: var(--secondary-text-color); }
     .track { height: 8px; border-radius: 4px; overflow: hidden; margin-bottom: 8px;
              background: var(--divider-color); }
     .track .fill { display: block; height: 100%; width: 0; border-radius: 4px;
