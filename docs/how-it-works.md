@@ -1,0 +1,498 @@
+# How Home Connect NG works
+
+The detail behind the integration, for the curious and for contributors.
+Using it needs none of this: the [README](../README.md) covers that.
+
+## Why not the built-in integration
+
+Home Assistant ships its own Home Connect integration. It talks only to the
+cloud, through the public developer API, and knows a fixed list of keys. This
+one builds its entities from the appliance's own description, and can leave
+the cloud out entirely.
+
+On a Bosch SMU6ECS12E dishwasher, the appliance describes 19 settings, 15
+statuses, 22 events, 15 options and 9 commands. The built-in integration has
+entities for 2 of those settings, 3 of the statuses, 4 of the events, 10 of
+the options and none of the commands. Reached directly, this integration
+creates 49 entities for it before the first reading arrives, and adds the
+status readings as the appliance reports them.
+
+The developer API allows 1000 requests per account and day. Past that the
+account is blocked for the rest of the period, and reports against the
+built-in integration show blocks of up to 86,399 seconds. Reached directly,
+this integration asks the cloud only for the list of appliances, every 30
+minutes: 48 requests a day, whatever the number of appliances.
+
+## Design
+
+- **Built from what the appliance says** — a command becomes a button, a
+  settable flag a switch, a choice a select, a bounded number a number. No
+  per-model tables, and no list of appliance types to keep up to date.
+- **Only what it will accept** — an appliance also says what it will take
+  right now. A washing machine offers the programmes it will run in the state
+  it is in, and nothing at all while its door is open or remote control has
+  not been armed at the machine itself.
+- **Cloud or local** — reach the appliances through the Home Connect cloud,
+  or straight over your own network with no cloud in the loop at all, or
+  straight to the ones that can be reached that way and through the cloud for
+  the rest. Chosen when the account is set up and changed afterwards by
+  reconfiguring it, with the same entities either way.
+- **Live, not polled** — through the cloud, one Server-Sent Events connection
+  carries the whole account, so a cycle finishing shows up when it happens.
+  Polling carries on behind it at half-hourly intervals to catch whatever a
+  dropped connection missed, and drops back to every minute the moment the
+  stream goes down. Straight to the appliance there is no stream to drop: each
+  one holds its own connection and says what changed as it changes.
+- **Careful with the quota** — the API counts every call. What a model can do
+  is read once and kept between restarts, the stream carries the changes, and
+  a fresh look is only arranged when something happened that the stream cannot
+  describe. Reached directly, an appliance costs nothing after the first look
+  but the account listing, read every half hour to catch one being paired or
+  renamed, since the appliance's own state comes over its own connection.
+  When the cloud refuses a call and says how long to wait, nothing is sent
+  to it until that time is up. Updating from 0.1.33 or older reads each model
+  once more: local mode used to keep what it learnt under the same name as
+  the cloud's, which a later move to the cloud would have taken as already
+  read.
+- **The words the appliance uses** — the cloud names each programme and each
+  value it offers, in whatever language Home Assistant is set to, and that is
+  what gets shown. Where it has not, the key says plainly enough what it is.
+  An appliance talked to directly has no translations to give, so its values
+  read as their keys.
+- **Units from the description** — an appliance gives each thing it describes
+  a number saying what it is, against a table published at the address every
+  description names. That is what tells a length of time from a plain figure,
+  and a name whose bounds are its length from a number whose bounds are its
+  range.
+- **Delayed start** — the option that sets one can only be given as a
+  programme starts, so it is held here until it does and sent along with the
+  start. Set it, press start, and the machine waits. It is offered as a clock,
+  the hours and minutes to wait, rather than a count of seconds; a clock stops
+  a second short of a full day, so a delay of exactly a day is held at that.
+- **Lamps as lamps** — an appliance keeps a light as two or three separate
+  settings. They are gathered into one light entity with brightness and, for
+  the decorative sort, colour.
+
+## Entities in detail
+
+| The appliance says | You get |
+| --- | --- |
+| a flag it will let you set | a switch |
+| a choice between on and off | a switch, whichever two words it uses |
+| a choice, and the values it takes | a select |
+| a number with a range | a number |
+| words, and how long they may be | a text box |
+| a flag it only reports | a binary sensor |
+| the door | a door binary sensor, with locked told from merely shut |
+| whatever it is complaining about | a binary sensor each |
+| the commands it takes | a button each |
+| the programmes it will run | a **Programme** select, with **Start programme** and **Stop programme** |
+| a programme finishing, or another one-off moment | a **Programme** event, firing `finished`, `aborted`, `preheat_finished` or `alarm_clock_elapsed` |
+| how long is left | a duration sensor, and a **Finish at** timestamp |
+| anything else it reports | a sensor |
+
+A programme ending is kept in two places on purpose. The binary sensor stays on for as long as the appliance still says so, which is the right shape for a lingering complaint like a door left open. The **Programme** event fires the one instant something happens, which is what an automation triggers on cleanly, rather than having to catch a flag on the turn. It carries whichever of its moments the appliance has: a programme finishing or being cut short, an oven finishing its preheat, a timer going off.
+
+A handful of commands are built like the rest but left switched off until you ask for them: a factory reset, a firmware download or update, the one that switches the appliance's Wi-Fi off, and the lines that open a channel to the manufacturer's support. They are one press and hard to take back, so none sits there pressable out of the box; enable the one you want from the appliance's page. An account set up before this keeps whatever it had, except that these are switched off once on the upgrade.
+
+An appliance that the account lists but that has never once answered raises a
+repair notice saying so, because otherwise it arrives as a single Disconnected
+sensor and no explanation, which reads like this failing when it is the
+appliance not talking to the cloud. The commonest reason is simply that the
+appliance is switched off: several kinds, hobs above all, only hold a cloud
+connection while they are in use, and one sitting switched off keeps just
+enough of its network module awake to answer the app over the local network.
+It looks perfectly healthy there while the cloud has never heard from it. The
+notice goes away by itself once the appliance answers, and a machine that used
+to work and is switched off today raises nothing at all: that is not something
+to repair.
+
+Every appliance also gets a **Connection** binary sensor, which is where a
+machine going quiet shows up. When the cloud stops calling an appliance
+reachable, what it last said stays readable, so a wash can be looked at
+afterwards; `binary_sensor.<appliance>_connection` is what says the machine has
+gone, rather than every other entity saying it at once. Controls do go
+unavailable, since there is nothing to set on an appliance that cannot be
+reached.
+
+Beside it is a **Transport** sensor, reading `cloud` or `local`, which says
+which way the entry reaches that appliance, so an account set to mixed shows
+on each device page which of the two that appliance got. It answers a different question
+from the one beside it: the transport is how the appliance would be reached,
+the connection is whether it is answering.
+
+The device is named for what the account calls it, with the type code from its
+rating plate as the model and the full number with the customer index beside
+it.
+
+Reading a description better sometimes moves a key from one kind of entity to
+another, and the entity it used to be is taken away when that happens. It
+would otherwise sit in the registry for good, unavailable and beyond reach,
+beside the one that replaced it.
+
+Four details worth knowing, because they look like faults and are not:
+
+- **The controls are unavailable until remote control is armed** at the
+  machine. An appliance whose panel has not been told to accept instructions
+  refuses everything, and the app greys the same controls out. Starting needs
+  a second permission on top of that, which is why **Start** can be
+  unavailable while the rest of the appliance is not.
+- **The programme list shrinks and grows.** An appliance that is off, or whose
+  door is open, offers nothing; one mid-cycle offers only what it is doing.
+  That is the appliance's own rule, and offering anything else earns a
+  refusal.
+- **The programme decides what can be adjusted.** A cotton wash takes a
+  temperature and a spin speed that a wool wash will not, so the options that
+  belong to another programme go unavailable rather than disappearing. They
+  come back when that programme is chosen again. An option one programme
+  lets be set and another only reports is a control all the same, unavailable
+  under the programme that only reports it: a hood takes its venting level
+  under manual venting alone. Some appliances report
+  readings with the programme that its description leaves out: a dishwasher
+  over the cloud does it with its energy and water forecasts and the time
+  left. Those become sensors all the same, there while the programme reports
+  them.
+- **A refusal says why.** An appliance that will not do as it is told names the
+  reason, and that reason is what appears in Home Assistant rather than a bare
+  failure, because it is the only thing that says what to go and do about it.
+
+The **Finish at** timestamp is held still while the estimate is. An appliance
+counts down in whole minutes and repeats itself in between, so working the
+finishing time out afresh every time it says anything would move it about by a
+minute in each direction for the whole of a cycle. It is only moved when the
+appliance has changed its mind by more than the counting down explains.
+
+Entity names come from the key rather than from the cloud, because a key is
+stable and says what a thing is: `BSH.Common.Status.OperationState` reads as
+**Operation state** wherever it turns up. The values are the other way round,
+because a key is a poor name for a value and the cloud has a good one:
+`LaundryCare.Washer.EnumType.Temperature.GC40` is **40 °C** to the appliance
+and would be **GC 40** to anything working it out for itself. Every reading of
+an enumerated value also carries the appliance's own word for it as a `value`
+attribute, which is what an automation should read: that one does not change
+with the language Home Assistant is set to.
+
+## The hob card's drawing
+
+One honest limit on the hob card. The picture is drawn, not photographed:
+there is no cooktop image to be had, from the app or anywhere, so this is a
+rendering rather than a likeness of your exact model. Where the zones sit is
+not made up, though. A hob describes the position, size and shape of each of
+its zones, and it is drawn in that arrangement, a flex strip down one side and
+round zones on the other laid out as they really are. Reached directly, the
+description is already kept. Over the cloud it is fetched from the account the
+first time a hob card is opened, and kept until the entry is reloaded or Home
+Assistant restarts, since the cloud readings give no place for a joined flex
+zone. Should that fetch fail, the zones fall back to a tidy grid until the
+card is next opened. Each card reads the same entities any appliance of its
+kind exposes, so it works without knowing which model it is looking at. The
+programme picker and the start and stop buttons are found by their translation
+key rather than their entity id, since Home Assistant builds a new entity's id
+in its own language: `select.lavastoviglie_programma` on an Italian system.
+
+A hob that can join two of its zones into one is drawn as it stands: the joined
+zone shows only while the two are joined, and the two on their own the rest of
+the time, since the hob marks whichever are not in use as not selectable.
+
+## Cloud and local in detail
+
+An appliance answers on the network it is already on, and will do it with no
+cloud involved. **Reconfigure** the entry to move it between the two; nothing
+else changes and there is no need to sign in again.
+
+There are three choices. Through the cloud reaches every appliance that way.
+Straight to the appliances reaches every one directly, and never sends one
+through the cloud: one that can't be learnt stays unavailable with a repair
+saying why, and the others work as usual. Straight to the appliances where
+possible reaches directly the ones that have been learnt and found on the
+network, and the rest through the cloud, so an appliance with no key for local
+control, or one Home Assistant can't see on the network, keeps working. That
+last one is what a new account starts on. An appliance on the cloud that turns
+up on the network is taken over by the integration setting itself up again, so
+no appliance is ever fed both ways at once. Otherwise which way each appliance
+went is settled when the entry sets up, not by whether it happens to be
+answering: one reached directly that drops off the network stays unavailable
+rather than switching over. Mixed runs the cloud's event stream for the
+appliances on the cloud and ignores what it says about the others.
+
+An appliance that can be reached directly but misbehaves there can be kept on
+the cloud while the others stay local: the entry's **Configure** lists the
+account's appliances, and the ones ticked go through the cloud whether they
+are found on the network or not. Saving it loads the integration again. Only
+mixed has this, since local never sends an appliance through the cloud.
+
+Signing in is needed either way, and once either way. The account is the only
+place two things are kept, and neither is on the network: the key an appliance
+is reached with, and the appliance's own description of itself. Both are
+fetched once and kept between restarts, so nothing about what an appliance is
+doing is asked of the cloud again. The account listing is still read every
+half hour, to notice an appliance being paired, renamed or unpaired; that is
+the whole of what the cloud is asked once an appliance is reached directly.
+
+|  | Through the cloud | Straight to the appliance |
+| --- | --- | --- |
+| works away from home | yes | no |
+| works with the internet down | no | yes |
+| counts against the API quota | yes | no, after the first look |
+| how changes arrive | one stream for the account | each appliance's own connection |
+| finds the appliance by | the account | its own announcement on the network |
+| needs a key from the account | no | yes, one per appliance |
+
+Local control needs each appliance to be on the same network as Home
+Assistant and announcing itself on it, which is what the discovery card is
+built on. An appliance that cannot be found that way stays unavailable until
+it turns up, and one that turns up on a different address, as it does when
+its lease changes, is followed there.
+
+It also needs the account to publish a key for that appliance. Each key
+stands under the appliance it belongs to rather than in the account's list of
+what is paired with it, and it is asked for one appliance at a time. An
+appliance whose key or description can't be had, or whose key doesn't read,
+is the only one affected: it stays unavailable, with a repair under Settings
+saying which one and why, and every other appliance is reached as usual. Reloading the integration tries
+again, and the repair goes once it works. The account service exists once for
+Europe and once for North America, and the one the cloud says the account
+belongs to is asked first. The other region turning the token down only means
+it has never heard of the account, so that alone never stops the rest. Why
+setting up failed is shown in Home Assistant's own language, with the
+technical detail inside it left in English.
+
+The entities are the same either way, and so are their names and their unique
+ids, because both sides are turned into the same shapes before anything above
+them sees them. Moving an entry between the two keeps every entity and all of
+its history.
+
+A few differences worth knowing. Talked to directly, an appliance says
+everything in numbers, and the words come from its description file rather
+than from the cloud, so a value reads as its key rather than in the language
+Home Assistant is set to. The units are the same either way, because a
+description says what each thing is as well as how large it may be; and where
+a programme puts its own tighter limits on an option it shares, those are read
+from the description too, so a number stops where the chosen programme stops
+rather than at the widest the appliance could ever allow. A description may
+also narrow a list of choices itself, as a hood does to make its power state
+off and on only; the names come from the full list, so the power state is a
+switch there. The network interface stays a reading even where the
+description lets it be written, since switching the Wi-Fi off from here would
+leave no way back to the appliance. And stopping a
+programme is the appliance's own stop command rather than emptying
+the programme slot, which comes to the same thing but is only offered by an
+appliance that describes that command.
+
+The description file is not the last word on what an appliance offers. A
+washer or dryer writes every one of its programmes there as unavailable and
+turns on the ones it offers once it is talked to, and it marks some commands,
+pause and resume among them, as ones it will not take. What the appliance says
+on top of the file about its programmes and commands is read as it says it,
+so the programmes, the options that come with each, and the command buttons
+follow what it will take at the moment. A command it is not taking shows as
+unavailable rather than failing when pressed, and that includes the stop
+button, since stopping is the stop command: the hob tried here (EX651HEC1E)
+keeps it locked even while it is running, so there the programme is stopped
+at the hob itself. Settings and
+options keep what the file says, since whether one can be written decides
+which entity it is. A setting the appliance locks for the moment, as the hob
+does with two of its own once connected, stays the same entity and is
+unavailable until it is unlocked. The power state is the one setting offered
+to set even where the file writes it read-only, as some washers and ovens do
+while taking standby all the same: it is available while the appliance says
+it will take it. Over the cloud a power state described that way stays a
+reading.
+
+A programme is not a value. An appliance keeps one programme it is running
+and one it is set to run, and reports which by number along with everything
+else it holds, but each of the two is a slot of its own that takes only the
+programme and the options it is to run with, together. Sending the same
+number the other way, as though the slot were one more thing to set, is
+acknowledged and then quietly ignored: the appliance carries on with the
+programme it already had while everything here shows the one that was asked
+for. So a programme goes on its slot, and what was held back for the start
+goes with it in the same breath rather than one option at a time. Where the
+description marks a slot `fullOptionSet`, as an oven does, every option the
+programme is set to run with goes along too: such an oven acknowledges a start
+without them and stays ready. A hood describes its selected slot as read
+only and refuses a programme put there, so on a hood described that way
+choosing a programme starts it, the way the app does. A programme other than
+the one the hood is on starts with its options at the values the description
+gives it, since what the hood reports still belongs to the last programme.
+A hood also acknowledges an option written on its own and keeps running as it
+was, so changing one while a programme runs starts that programme again with
+the new value, as the app does. Setting the venting level to a stage turns the
+intensive level off and the other way round, where the programme lets the
+other one be set to off; turning one off leaves the other as it is.
+
+The Wi-Fi signal strength reading is left switched off for an appliance
+reached directly: it reports only zero for it rather than a real figure, so
+switch it on from the appliance's page if its own reading is wanted.
+
+## When controls go unavailable
+
+An appliance that is not being heard from cannot be set to anything, so every
+control on it goes unavailable. Readings stay, holding whatever it last said.
+The **Connection** binary sensor says which it is, and the **Transport** sensor
+beside it says which way it was being reached.
+
+Through the cloud, an appliance talks to Home Connect itself rather than
+through Home Assistant, so one that has dropped off its own network looks
+exactly like this while the integration carries on talking to the cloud quite
+happily. Check the connection sensor first, and the appliance's own network
+settings after that.
+
+Reached directly, the appliance has to be on the same network and to have
+announced itself on it at some point, since that is how its address is
+learnt. Being switched off does not stop it answering: a hob that is off
+still holds a connection and reports everything, and says the moment it is
+switched on.
+
+**An appliance allows one direct connection per identity.** A client says who
+it is when it connects, and a second client saying the same thing is let in
+while the first is closed, so the two take the appliance off each other every
+few seconds for as long as both keep trying. Different identities sit side by
+side without trouble. This integration says `homeassistant` followed by a few
+bytes of this install's own id, so the Home Connect app (which says its own
+thing) and even a second Home Assistant on the same network each reach the
+appliance without disturbing the others. The only way to collide is to make
+something announce the same name on purpose.
+
+If every control is unavailable and the connection sensor says the appliance is
+there, remote control has not been armed at the machine.
+
+## Diagnostics and logs
+
+The device page offers to download diagnostics, and that is the one to send:
+it carries the whole of what that appliance said about itself, what it can do,
+what it is doing, whether it is reached through the cloud or directly, how
+often the account is being asked, and the appliance's own description file as
+the cloud sent it. That last one matters more than it
+sounds: what the rest of the report shows is what this integration made of
+the description, and only the description itself says whether something
+missing was never there or was dropped on the way in. The integration
+entry offers the same thing for every appliance on the account at once, which
+is worth having only when the trouble is with the account rather than with a
+machine.
+
+Both are redacted the same way the logs are, so tokens and the serial number
+that names one particular machine are replaced by a note of their length. The
+brand, the model and everything the appliance said about itself stay readable.
+Home Assistant adds the integration's repairs to the download as they are, so
+a repair is filed under a digest of the appliance id rather than the id itself.
+
+For a model this has never seen, that download is the one thing a report cannot
+do without.
+
+When a control does not take, the log is the other half. An appliance reached
+directly can refuse a write, and says so with a number and nothing else, so
+what was refused is written out beside it:
+
+    WARNING ... 192.0.2.4 refused to set 0x1401 to True: 400
+
+That is a warning rather than a debug line, since a refused write is the whole
+of why the thing that was asked for did not happen. Turn debug on for
+`custom_components.homeconnect` and the write that was refused is there too,
+naming the key as well as the number, along with a line whenever the appliance
+changes which programme it is set to or running. Between them they say whether
+an appliance turned something down or took it and then went its own way.
+
+## How the login works
+
+The app is an ordinary OAuth 2 public client with PKCE, and this is the same
+exchange with one manual step in the middle of it.
+
+1. `GET /security/oauth/authorize` on `api.home-connect.com`, with the app's
+   client id, one of its two registered redirect addresses, its scopes,
+   `prompt=login` and the digest of a secret generated a moment earlier. The
+   cloud sends whoever is walking it on to SingleKey ID, which is where the
+   account is actually signed in to.
+2. SingleKey ID takes the address and then the password, each on its own page,
+   and hands the account back through `api.home-connect.com` to the registered
+   address, with a one time code on it.
+3. `POST /security/oauth/token` trades the code, the secret and the client id
+   for an access token and a refresh token. There is no client secret: a
+   public client has none, which is the whole reason PKCE exists.
+
+The app registers two addresses to be sent back to and only one is any use
+here. The other, `hcauth://auth/prod`, is a private scheme only a phone can
+open: a browser will not, and the hop that fails leaves the address bar on the
+last page that did load, with the code nowhere. Nor can the sign in be walked
+without a browser to get round that, which is what the captcha in step 2 is
+there to stop.
+
+The refresh token rotates on every renewal, so whatever holds it has to write
+the new one back; the client reports each new pair through a listener for that
+reason. Renewing a token that was issued moments earlier is refused with a 429,
+which is not a failure while the token in hand still works, so it is kept.
+
+The credentials in `const.py` are the production values shipped in the Home
+Connect Android package. They identify the app rather than the user, are the
+same for every installation, and are not secrets: an appliance answers only to
+a client its account has been paired with, and the app's client is the one
+every account already trusts. That is what makes an ordinary login enough.
+
+## What it talks to
+
+Signing in and reading the account happen on `https://api.home-connect.com`.
+Both the OAuth endpoints and the appliance API live there, and both regions
+the app knows about share the one host, so there is nothing to ask about.
+
+Set to reach the appliances through the cloud, that host is the whole of it:
+
+| | |
+| --- | --- |
+| `GET /api/homeappliances` | what is on the account |
+| `GET /api/homeappliances/{id}/status` | what it reports about itself |
+| `GET /api/homeappliances/{id}/settings` | what it has, then one call each for what they take |
+| `GET /api/homeappliances/{id}/commands` | what it can be told to do |
+| `GET /api/homeappliances/{id}/events` | what it is complaining about now |
+| `GET /api/homeappliances/{id}/programs/available` | what it will run, and one call for what each takes |
+| `GET/PUT /api/homeappliances/{id}/programs/{active,selected}` | what it is doing, and what it is set to |
+| `DELETE /api/homeappliances/{id}/programs/active` | stop what it is doing |
+| `PUT /api/homeappliances/{id}/settings/{key}` | change a setting |
+| `PUT /api/homeappliances/{id}/programs/{slot}/options/{key}` | change an option |
+| `PUT /api/homeappliances/{id}/commands/{key}` | send a command |
+| `GET /api/homeappliances/events` | the stream, carrying the whole account |
+
+Set to reach the appliances directly, it asks the account's own service two
+things about each appliance once, and after that the only thing it reads from
+the cloud is the appliance listing above, every half hour, to catch a pairing
+or a rename:
+
+| | |
+| --- | --- |
+| `GET /api/appliance/v2/appliances/{id}/encryption-information` | the key that appliance is reached with |
+| `GET /api/iddf/v1/iddf/{id}` | that appliance's own description of itself |
+
+Those live on `eu.services.home-connect.com` or `na.services.home-connect.com`
+depending on the account, which nothing says in advance, so each is tried
+until one answers and the one that did is remembered.
+
+A description also names a third address, the table saying what the number on
+each described thing means. That one is not fetched: it has sat unchanged
+since 2014 and is generated into `content.py` by `tools/make_content_types.py`,
+because naming a unit should not need a schema host to be reachable.
+
+The appliance itself answers on a websocket at `/homeconnect`. Newer ones
+secure the connection with that shared key instead of a certificate, on port
+443; older ones speak plain websocket on port 80 and encrypt each message
+themselves, chaining the cipher and a running digest so that a replayed or
+reordered message is refused. Both are spoken here, and neither needs a
+dependency: shared key TLS has been in the Python standard library since 3.13
+and Home Assistant already ships the rest.
+
+Reading one appliance in full costs a call for every setting it has, which is
+the most expensive thing here and the reason the answers are kept between
+restarts. They describe the model rather than what it is doing, so two
+appliances of the same model ask once between them, and a restart asks not at
+all.
+
+## Branding
+
+`custom_components/homeconnect/brand/` holds the two PNGs Home Assistant looks
+for when an integration is not listed in home-assistant/brands. Both are the
+Home Connect application icon scaled, and `tools/make_icons.py` regenerates
+them from it; it needs Pillow, which Home Assistant already ships. There is no
+logo pair, a logo being a wordmark and the application icon being a square
+mark.
+
+The Home Connect name and mark belong to BSH Hausgeräte. They are here to
+identify the appliances this integration talks to, the same way every other
+manufacturer logo appears in home-assistant/brands.
